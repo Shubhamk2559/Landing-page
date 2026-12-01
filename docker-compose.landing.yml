@@ -1,0 +1,12 @@
+# ~/Filestorebot/docker-compose.yml ke services: mein ye add karo (landing folder ~/Filestorebot/landing/ mein)
+  landing:
+    build: ./landing
+    container_name: instatime-landing
+    restart: unless-stopped
+    environment:
+      - ADMIN_PASSWORD=${LANDING_ADMIN_PASSWORD}
+    volumes:
+      - landing-data:/data
+
+# volumes: section mein add karo:
+#   landing-data:
