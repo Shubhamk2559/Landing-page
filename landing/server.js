@@ -31,7 +31,7 @@ const FIELDS = [
   ["text", "Text", 200],
   ["button", "Button text", 40],
   ["channelLink", "Channel link (https://t.me/...)", 300],
-  ["fine", "Neeche chhota text", 200],
+  ["fine", "Footer text", 200],
 ];
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -115,12 +115,12 @@ ${note ? `<div class="msg ${isErr ? "err" : "ok"}">${esc(note)}</div>` : ""}
 <form method="post" action="/admin/save">${fields}
 <button class="btn" type="submit">Save</button></form>
 <hr>
-<label>Image (circle wali)</label>
+<label>Profile image (shown in a circle)</label>
 <img class="pre" src="/img?v=${esc(c.imgv)}" alt="">
 <input type="file" id="file" accept="image/*" style="margin-top:8px;font-family:inherit">
-<form method="post" action="/admin/image-reset"><button class="btn ghost" type="submit">Default image wapas</button></form>
+<form method="post" action="/admin/image-reset"><button class="btn ghost" type="submit">Reset to default image</button></form>
 <hr>
-<div class="row"><form method="get" action="/"><button class="btn ghost" type="submit">Page dekho</button></form>
+<div class="row"><form method="get" action="/"><button class="btn ghost" type="submit">View page</button></form>
 <form method="post" action="/admin/logout"><button class="btn ghost" type="submit">Logout</button></form></div>
 </section>
 <script>
@@ -133,7 +133,7 @@ document.getElementById('file').addEventListener('change',function(e){
     cv.getContext('2d').drawImage(img,sx,sy,s,s,0,0,400,400);
     cv.toBlob(function(b){
       fetch('/admin/image',{method:'POST',headers:{'Content-Type':'image/jpeg'},body:b})
-        .then(function(r){ if(r.ok) location.href='/admin?saved=1'; else alert('Upload fail ho gaya'); });
+        .then(function(r){ if(r.ok) location.href='/admin?saved=1'; else alert('Image upload failed. Please try again.'); });
     },'image/jpeg',0.85);
   };
   img.src=URL.createObjectURL(f);
@@ -184,18 +184,19 @@ const server = http.createServer(async (req, res) => {
     if (p === "/img" && req.method === "GET") {
       let file = DEFAULT_IMG, type = "image/jpeg";
       if (fs.existsSync(IMG_FILE)) { file = IMG_FILE; try { type = fs.readFileSync(IMG_META, "utf8").trim() || type; } catch {} }
+      if (!fs.existsSync(file)) { res.writeHead(404); return res.end("no image"); }
       res.writeHead(200, { "Content-Type": type, "Cache-Control": "public, max-age=86400" });
-      return fs.createReadStream(file).pipe(res);
+      return fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
     }
 
     if (p === "/admin" || p.startsWith("/admin/")) {
       if (p === "/admin/login" && req.method === "POST") {
         const ip = clientIp(req), f = fails.get(ip) || { n: 0, until: 0 };
-        if (f.n >= 5 && Date.now() < f.until) return send(res, 429, loginPage("Bahut zyada galat try. 15 minute baad dobara try karo."), adminHeaders);
+        if (f.n >= 5 && Date.now() < f.until) return send(res, 429, loginPage("Too many failed attempts. Please try again in 15 minutes."), adminHeaders);
         if (f.n >= 5) f.n = 0;
         const pw = new URLSearchParams((await readBody(req, 4096)).toString()).get("password") || "";
         const ok = safeEq(crypto.createHash("sha256").update(pw).digest("hex"), crypto.createHash("sha256").update(ADMIN_PASSWORD).digest("hex"));
-        if (!ok) { f.n++; f.until = Date.now() + 15 * 60 * 1000; fails.set(ip, f); return send(res, 401, loginPage("Galat password"), adminHeaders); }
+        if (!ok) { f.n++; f.until = Date.now() + 15 * 60 * 1000; fails.set(ip, f); return send(res, 401, loginPage("Incorrect password"), adminHeaders); }
         fails.delete(ip);
         return redirect(res, "/admin", { "Set-Cookie": cookie(req, makeSession(), 604800) });
       }
@@ -206,7 +207,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (p === "/admin" && req.method === "GET")
-        return send(res, 200, panelPage(getCfg(), url.searchParams.get("saved") ? "Save ho gaya ✔" : ""), adminHeaders);
+        return send(res, 200, panelPage(getCfg(), url.searchParams.get("saved") ? "Changes saved ✔" : ""), adminHeaders);
 
       if (p === "/admin/save" && req.method === "POST") {
         const form = new URLSearchParams((await readBody(req, 20000)).toString());
@@ -214,7 +215,7 @@ const server = http.createServer(async (req, res) => {
         for (const [k, , max] of FIELDS) {
           const v = String(form.get(k) ?? "").trim().slice(0, max);
           if (k === "channelLink" && !safeUrl(v))
-            return send(res, 400, panelPage({ ...cur, ...Object.fromEntries(form) }, "Channel link https:// se start hona chahiye", true), adminHeaders);
+            return send(res, 400, panelPage({ ...cur, ...Object.fromEntries(form) }, "Channel link must start with https:// or tg://", true), adminHeaders);
           next[k] = v;
         }
         saveCfg(next);
